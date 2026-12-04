@@ -1,5 +1,5 @@
 ;; aad-stat.lsp
-;; Version: 1.2  (2026-12-02)
+;; Version: 1.3  (2026-12-04)
 ;; GstarCAD 2017 / AutoCAD compatible AutoLISP
 ;; Command: AADTJ
 ;; Count elbows from the same corners as AAD, classify by deflection
