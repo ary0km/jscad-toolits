@@ -1,5 +1,5 @@
 ;; aad-dim.lsp
-;; Version: 1.2  (2026-12-02)
+;; Version: 1.3  (2026-12-04)
 ;; GstarCAD 2017 / AutoCAD compatible AutoLISP
 ;; Command: AAD
 ;; On selected LINE and 2D PLINE objects, find corners

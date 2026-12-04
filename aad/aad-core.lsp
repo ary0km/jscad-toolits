@@ -1,5 +1,5 @@
 ;; aad-core.lsp
-;; Version: 1.2  (2026-12-02)
+;; Version: 1.3  (2026-12-04)
 ;; GstarCAD 2017 / AutoCAD compatible AutoLISP
 ;; Shared constants, prompts helper, geometry, ssget/scan, and corner
 ;; collection. Single source of truth for what counts as a corner.
