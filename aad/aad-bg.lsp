@@ -22,6 +22,9 @@
 ;;   Text      one TEXT per node (start, joints, end), 3 decimal places,
 ;;             meters, no suffix. Insertion is offset from the node by
 ;;             0.8 * text height, to the left of the travel direction.
+;;             No DXF group 210: GstarCAD 2017 rejects UCSZDIR there
+;;             ("DXF group incorrect (210)"). Point is WCS; group 50 is
+;;             the UCS X axis so the text stays horizontal in the UCS.
 ;;   Layer     AAD-BG (created if missing, ACI 1). Never CLAYER.
 ;;   Start     pick nearer to one degree-1 end than to any other node.
 ;;
@@ -598,6 +601,37 @@
 
 ;; ---------- draw ----------
 
+;; entmake throws on a bad group in GstarCAD instead of returning nil.
+(defun aad-bg-entmake (data / r)
+  (setq r (vl-catch-all-apply 'entmake (list data)))
+  (if (or (vl-catch-all-error-p r) (null r))
+    nil
+    r
+  )
+)
+
+;; Three reals. entmake group 10 rejects a short or integer point.
+(defun aad-bg-pt3 (p)
+  (list (float (car p))
+        (float (cadr p))
+        (float (if (and (listp p) (numberp (caddr p))) (caddr p) 0.0)))
+)
+
+;; UCS X-axis angle in WCS, radians, for TEXT group 50.
+(defun aad-bg-ucs-rot (/ x r)
+  (setq x (vl-catch-all-apply 'getvar '("UCSXDIR")))
+  (if (or (vl-catch-all-error-p x)
+          (not (listp x))
+          (null (cadr x))
+          (not (numberp (car x))))
+    0.0
+    (progn
+      (setq r (angle '(0.0 0.0) (list (float (car x)) (float (cadr x)))))
+      (if (numberp r) r 0.0)
+    )
+  )
+)
+
 ;; Point beside the node, left of travel (CCW normal in UCS XY).
 (defun aad-bg-ip (cur prev next h / a)
   (cond
@@ -612,19 +646,80 @@
         (caddr (aad-3d cur)))
 )
 
-(defun aad-bg-text (p h str lay / wp)
-  (setq wp (trans (aad-3d p) 1 0))
-  (not
-    (null
-      (entmake
-        (list '(0 . "TEXT")
-              (cons 8 lay)
-              (cons 10 wp)
-              (cons 40 h)
-              (cons 1 str)
-              (cons 7 (getvar "TEXTSTYLE"))
-              (cons 50 0.0)
-              (cons 210 (getvar "UCSZDIR"))))))
+;; TEXT in WCS, rotated with the UCS. Group 210 is omitted on purpose.
+(defun aad-bg-entmake-text (wp h str lay ang / base style data r)
+  (setq base (list '(0 . "TEXT")
+                   (cons 8 lay)
+                   (cons 10 (aad-bg-pt3 wp))
+                   (cons 40 (float h))
+                   (cons 1 str)
+                   (cons 50 (float ang)))
+        style (vl-catch-all-apply 'getvar '("TEXTSTYLE"))
+        data base)
+  (if (and (not (vl-catch-all-error-p style))
+           (= (type style) 'STR)
+           (/= style ""))
+    (setq data (append base (list (cons 7 style))))
+  )
+  (setq r (aad-bg-entmake data))
+  (if r
+    r
+    (aad-bg-entmake base)
+  )
+)
+
+;; AddText uses a WCS point. Do not set Normal; that writes group 210.
+(defun aad-bg-addtext (wp h str lay ang / doc spc obj ok)
+  (setq doc (vl-catch-all-apply
+              'vla-get-activedocument
+              (list (vlax-get-acad-object))))
+  (if (vl-catch-all-error-p doc)
+    nil
+    (progn
+      (setq spc (vl-catch-all-apply
+                  'vla-get-block
+                  (list (vla-get-activelayout doc))))
+      (if (vl-catch-all-error-p spc)
+        nil
+        (progn
+          (setq obj (vl-catch-all-apply
+                      'vla-AddText
+                      (list spc
+                            str
+                            (vlax-3d-point (aad-bg-pt3 wp))
+                            (float h))))
+          (if (vl-catch-all-error-p obj)
+            nil
+            (progn
+              (vl-catch-all-apply 'vla-put-Rotation (list obj (float ang)))
+              (setq ok (vl-catch-all-apply 'vla-put-Layer (list obj lay)))
+              (if (vl-catch-all-error-p ok)
+                (progn
+                  (vl-catch-all-apply 'vla-Delete (list obj))
+                  nil
+                )
+                T
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+(defun aad-bg-text (p h str lay / wp ang)
+  (setq wp (vl-catch-all-apply 'trans (list (aad-3d p) 1 0)))
+  (if (or (vl-catch-all-error-p wp) (not (listp wp)))
+    nil
+    (progn
+      (setq ang (aad-bg-ucs-rot))
+      (if (aad-bg-entmake-text wp h str lay ang)
+        T
+        (aad-bg-addtext wp h str lay ang)
+      )
+    )
+  )
 )
 
 ;; path items are (ucsPoint drawingLength). Return (nok nfail lastH lastDu).
@@ -661,7 +756,7 @@
 )
 
 (defun aad-bg-make-layer (name / e)
-  (setq e (entmake
+  (setq e (aad-bg-entmake
             (list '(0 . "LAYER")
                   '(100 . "AcDbSymbolTableRecord")
                   '(100 . "AcDbLayerTableRecord")
@@ -670,7 +765,7 @@
                   '(62 . 1)
                   '(6 . "Continuous"))))
   (if (null e)
-    (setq e (entmake
+    (setq e (aad-bg-entmake
               (list '(0 . "LAYER")
                     '(100 . "AcDbSymbolTableRecord")
                     '(100 . "AcDbLayerTableRecord")
@@ -679,7 +774,7 @@
                     '(62 . 1))))
   )
   (if (null e)
-    (entmake
+    (aad-bg-entmake
       (list '(0 . "LAYER")
             (cons 2 name)
             '(70 . 0)
