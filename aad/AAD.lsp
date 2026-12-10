@@ -1,5 +1,5 @@
 ;; AAD.lsp
-;; Version: 1.3  (2026-12-04)
+;; Version: 1.4  (2026-12-08)
 ;; GstarCAD 2017 / AutoCAD compatible AutoLISP
 ;; Toolkit entry. APPLOAD this file only.
 ;; Locates its own folder and loads sibling modules:
@@ -7,8 +7,9 @@
 ;;   aad-dim.lsp   command AAD
 ;;   aad-stat.lsp  command AADTJ
 ;;   aad-bg.lsp    command AADBG
-;; Commands: AAD, AADTJ, AADBG
-;; Keep all five files in the same folder. Do not (load) this file from a module.
+;;   aad-gs.lsp    commands AADGS, AADGSTJ
+;; Commands: AAD, AADTJ, AADBG, AADGS, AADGSTJ
+;; Keep all six files in the same folder. Do not (load) this file from a module.
 ;;
 ;; Home folder:
 ;;   (findfile "AAD.lsp") only searches the support-file path. APPLOAD can
@@ -516,7 +517,7 @@
         (strcat
           (aad-gbk '(10 206 222 183 168 188 211 212 216 196 163 191 233 163 186))
           path
-          (aad-gbk '(161 163 199 235 189 171 32 65 65 68 46 108 115 112 161 162 97 97 100 45 99 111 114 101 46 108 115 112 161 162 97 97 100 45 100 105 109 46 108 115 112 161 162 97 97 100 45 115 116 97 116 46 108 115 112 161 162 97 97 100 45 98 103 46 108 115 112 32 183 197 212 218 205 172 210 187 206 196 188 254 188 208 186 243 163 172 212 217 32 65 80 80 76 79 65 68 32 65 65 68 46 108 115 112 161 163))))
+          (aad-gbk '(161 163 199 235 189 171 32 65 65 68 46 108 115 112 161 162 97 97 100 45 99 111 114 101 46 108 115 112 161 162 97 97 100 45 100 105 109 46 108 115 112 161 162 97 97 100 45 115 116 97 116 46 108 115 112 161 162 97 97 100 45 98 103 46 108 115 112 161 162 97 97 100 45 103 115 46 108 115 112 32 183 197 212 218 205 172 210 187 206 196 188 254 188 208 186 243 163 172 212 217 32 65 80 80 76 79 65 68 32 65 65 68 46 108 115 112 161 163))))
       nil
     )
     (progn
@@ -559,9 +560,10 @@
      (if (and (aad-load-mod home "aad-core.lsp")
               (aad-load-mod home "aad-dim.lsp")
               (aad-load-mod home "aad-stat.lsp")
-              (aad-load-mod home "aad-bg.lsp"))
+              (aad-load-mod home "aad-bg.lsp")
+              (aad-load-mod home "aad-gs.lsp"))
        (princ
-         (aad-gbk '(10 210 209 188 211 212 216 32 65 65 68 32 185 164 190 223 176 252 161 163 191 201 211 195 195 252 193 238 163 186 65 65 68 163 168 189 199 182 200 177 234 215 162 163 169 161 162 65 65 68 84 74 163 168 205 228 205 183 205 179 188 198 163 169 161 162 65 65 68 66 71 163 168 185 220 207 223 177 234 184 223 163 169 161 163)))
+         (aad-gbk '(10 210 209 188 211 212 216 32 65 65 68 32 185 164 190 223 176 252 161 163 191 201 211 195 195 252 193 238 163 186 65 65 68 163 168 189 199 182 200 177 234 215 162 163 169 161 162 65 65 68 84 74 163 168 205 228 205 183 205 179 188 198 163 169 161 162 65 65 68 66 71 163 168 185 220 207 223 177 234 184 223 163 169 161 162 65 65 68 71 83 163 168 184 248 203 174 177 234 215 162 163 169 161 162 65 65 68 71 83 84 74 163 168 184 248 203 174 185 164 179 204 193 191 163 169 161 163)))
      ))
   )
   home
