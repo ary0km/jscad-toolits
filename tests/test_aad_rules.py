@@ -29,6 +29,7 @@ MODULES = (
     "aad-stat.lsp",
     "aad-bg.lsp",
     "aad-gs.lsp",
+    "aad-zh.lsp",
 )
 
 
@@ -71,6 +72,18 @@ def line_dxf(p1, p2, material=None, diameter=300.0):
     ]
     if material is not None:
         entity.append(xdata(material, diameter))
+    return entity
+
+
+def _gbk(text):
+    return text.encode("latin-1").decode("gbk")
+
+
+def _pline(verts, closed=False):
+    entity = [Pair(0, "LWPOLYLINE"), Pair(70, 1 if closed else 0), Pair(8, "0")]
+    for point, bulge in verts:
+        entity.append(Pair(10, list(point)))
+        entity.append(Pair(42, float(bulge)))
     return entity
 
 
@@ -136,6 +149,9 @@ class AADRuleTests(unittest.TestCase):
             "AAD-ELBOW-CLASS",
             "AAD-BG-SEGLEN",
             "AAD-GS-SEGLEN",
+            "C:AADZH",
+            "AAD-ZH-FMT",
+            "AAD-ZH-MARKS",
         ):
             self.assertTrue(
                 interp.call("boundp", Symbol.intern(name)),
@@ -326,6 +342,173 @@ class AADRuleTests(unittest.TestCase):
         self.assertAlmostEqual(lengths[2], math.pi + 1.0, delta=1e-9)
         self.assertAlmostEqual(lengths[3], 3.0, delta=1e-9)
         self.assertAlmostEqual(lengths[4], 15.0, delta=1e-9)
+
+    def test_station_text_is_one_decimal_kilometer_notation(self):
+        interp = toolkit()
+
+        def text(station):
+            return interp.call("aad-zh-fmt", station)
+
+        self.assertEqual(text(0), "0+000.0")
+        self.assertEqual(text(0.04), "0+000.0")
+        self.assertEqual(text(0.05), "0+000.1")
+        self.assertEqual(text(20), "0+020.0")
+        self.assertEqual(text(20.04), "0+020.0")
+        self.assertEqual(text(20.05), "0+020.1")
+        self.assertEqual(text(999.94), "0+999.9")
+        self.assertEqual(text(999.95), "1+000.0")
+        self.assertEqual(text(1000), "1+000.0")
+        self.assertEqual(text(1050), "1+050.0")
+        self.assertEqual(text(1234.56), "1+234.6")
+
+    def test_station_spacing_must_be_a_positive_number(self):
+        interp = toolkit()
+
+        def ask(*answers):
+            interp.inputs[:] = list(answers)
+            interp.prompts.clear()
+            return interp.call("aad-zh-ask-step")
+
+        self.assertEqual(ask(20), 20)
+        self.assertEqual(ask(12.5), 12.5)
+        self.assertIn("桩号间距", _gbk(interp.prompts[0]))
+        self.assertIsNone(ask(None))
+
+        self.assertEqual(ask(0, -3, 10), 10)
+        errors = [_gbk(item) for item in interp.prompts if item]
+        self.assertTrue(any("大于" in item for item in errors))
+        self.assertTrue(all("桩号间距" in item or "大于" in item for item in errors))
+
+    def test_stations_step_by_spacing_at_each_segment_midpoint(self):
+        interp = toolkit()
+        fuzz = 1.0e-4
+        # Lengths are 10, pi, and 5. Stations ignore that and step by 20.
+        # The bulged piece is a semicircle through (11, 1), not the chord.
+        line = interp.add_entity(line_dxf([0.0, 0.0, 0.0], [10.0, 0.0, 0.0]))
+        pline = interp.add_entity(
+            _pline(
+                [
+                    ([10.0, 0.0, 0.0], -1.0),
+                    ([12.0, 0.0, 0.0], 0.0),
+                    ([12.0, 5.0, 0.0], 0.0),
+                ]
+            )
+        )
+        segs = interp.call("aad-zh-collect", SelSet([line, pline]), fuzz)
+        self.assertEqual(len(segs), 3)
+        bulges = sorted(abs(seg[2]) for seg in segs)
+        self.assertAlmostEqual(bulges[-1], 1.0, delta=1e-12)
+
+        forward = interp.call(
+            "aad-zh-plan", segs, fuzz, [0.0, 0.0, 0.0], 20
+        )
+        self.assertEqual(forward[0], "ok")
+        self.assertEqual(
+            [mark[0] for mark in forward[1]],
+            ["0+000.0", "0+020.0", "0+040.0"],
+        )
+        self.assertAlmostEqual(forward[1][0][1][0], 5.0, delta=1e-9)
+        self.assertAlmostEqual(forward[1][0][1][1], 0.0, delta=1e-9)
+        self.assertAlmostEqual(forward[1][1][1][0], 11.0, delta=1e-9)
+        self.assertAlmostEqual(forward[1][1][1][1], 1.0, delta=1e-9)
+        self.assertAlmostEqual(forward[1][2][1][0], 12.0, delta=1e-9)
+        self.assertAlmostEqual(forward[1][2][1][1], 2.5, delta=1e-9)
+
+        backward = interp.call(
+            "aad-zh-plan", segs, fuzz, [12.0, 5.0, 0.0], 20
+        )
+        self.assertEqual(backward[0], "ok")
+        self.assertEqual(
+            [mark[0] for mark in backward[1]],
+            ["0+000.0", "0+020.0", "0+040.0"],
+        )
+        self.assertAlmostEqual(backward[1][0][1][0], 12.0, delta=1e-9)
+        self.assertAlmostEqual(backward[1][0][1][1], 2.5, delta=1e-9)
+        # Reversed semicircle stays on the same arc, not the other side.
+        self.assertAlmostEqual(backward[1][1][1][0], 11.0, delta=1e-9)
+        self.assertAlmostEqual(backward[1][1][1][1], 1.0, delta=1e-9)
+        self.assertAlmostEqual(backward[1][2][1][0], 5.0, delta=1e-9)
+        self.assertAlmostEqual(backward[1][2][1][1], 0.0, delta=1e-9)
+
+        tenths = interp.call(
+            "aad-zh-marks",
+            [
+                [[0.0, 0.0], [1.0, 0.0], 0.0],
+                [[1.0, 0.0], [2.0, 0.0], 0.0],
+                [[2.0, 0.0], [3.0, 0.0], 0.0],
+            ],
+            12.5,
+        )
+        self.assertEqual(
+            [mark[0] for mark in tenths],
+            ["0+000.0", "0+012.5", "0+025.0"],
+        )
+        rolled = interp.call(
+            "aad-zh-marks",
+            [
+                [[0.0, 0.0], [1.0, 0.0], 0.0],
+                [[0.0, 0.0], [1.0, 0.0], 0.0],
+                [[0.0, 0.0], [1.0, 0.0], 0.0],
+            ],
+            500,
+        )
+        self.assertEqual(
+            [mark[0] for mark in rolled],
+            ["0+000.0", "0+500.0", "1+000.0"],
+        )
+
+    def test_station_chain_rejects_a_branch_a_gap_a_loop_and_a_duplicate(self):
+        interp = toolkit()
+        fuzz = 1.0e-4
+
+        def tag(segs, pick=(0.0, 0.0, 0.0)):
+            return interp.call("aad-zh-order", segs, fuzz, list(pick))[0]
+
+        def piece(p, q, bulge=0.0):
+            return [list(p), list(q), bulge]
+
+        self.assertEqual(
+            tag(
+                [
+                    piece((0, 0, 0), (1, 0, 0)),
+                    piece((1, 0, 0), (2, 0, 0)),
+                    piece((1, 0, 0), (1, 1, 0)),
+                ]
+            ),
+            "branch",
+        )
+        self.assertEqual(
+            tag(
+                [
+                    piece((0, 0, 0), (1, 0, 0)),
+                    piece((3, 0, 0), (4, 0, 0)),
+                ]
+            ),
+            "disconnect",
+        )
+        self.assertEqual(
+            tag(
+                [
+                    piece((0, 0, 0), (2, 0, 0)),
+                    piece((2, 0, 0), (0, 0, 0)),
+                ]
+            ),
+            "overlap",
+        )
+        closed = interp.add_entity(
+            _pline(
+                [
+                    ([0.0, 0.0, 0.0], 0.0),
+                    ([1.0, 0.0, 0.0], 0.0),
+                    ([1.0, 1.0, 0.0], 0.0),
+                    ([0.0, 1.0, 0.0], 0.0),
+                ],
+                closed=True,
+            )
+        )
+        loop = interp.call("aad-zh-collect", SelSet([closed]), fuzz)
+        self.assertEqual(len(loop), 4)
+        self.assertEqual(tag(loop), "cycle")
 
     def _included_deg(self, interp, points, fuzz=1e-9):
         radians = interp.call(

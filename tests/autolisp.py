@@ -871,6 +871,16 @@ class Interpreter:
                 return None
             return self.inputs.pop(0)
 
+        def getreal(prompt=None):
+            if prompt is not None:
+                self.prompts.append(prompt)
+            if not self.inputs:
+                return None
+            value = self.inputs.pop(0)
+            if _is_num(value):
+                return value
+            return None
+
         def princ(*args):
             if not args:
                 return None
@@ -971,6 +981,7 @@ class Interpreter:
             "PRINC": princ,
             "PROMPT": prompt,
             "GETSTRING": getstring,
+            "GETREAL": getreal,
             "GETVAR": getvar,
             "OPEN": lisp_open,
             "CLOSE": lisp_close,
