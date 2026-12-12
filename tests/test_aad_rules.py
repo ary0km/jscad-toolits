@@ -79,6 +79,13 @@ def _gbk(text):
     return text.encode("latin-1").decode("gbk")
 
 
+def _semicircle_at(x0, dist):
+    """Point at arc distance dist on bulge -1 from (x0, 0) to (x0+2, 0)."""
+    fraction = dist / math.pi
+    angle = math.pi * (1.0 - fraction)
+    return (x0 + 1.0 + math.cos(angle), math.sin(angle))
+
+
 def _pline(verts, closed=False):
     entity = [Pair(0, "LWPOLYLINE"), Pair(70, 1 if closed else 0), Pair(8, "0")]
     for point, bulge in verts:
@@ -379,83 +386,83 @@ class AADRuleTests(unittest.TestCase):
         self.assertTrue(any("大于" in item for item in errors))
         self.assertTrue(all("桩号间距" in item or "大于" in item for item in errors))
 
-    def test_stations_step_by_spacing_at_each_segment_midpoint(self):
+    def test_stations_follow_measured_distance_along_the_route(self):
         interp = toolkit()
         fuzz = 1.0e-4
-        # Lengths are 10, pi, and 5. Stations ignore that and step by 20.
-        # The bulged piece is a semicircle through (11, 1), not the chord.
-        line = interp.add_entity(line_dxf([0.0, 0.0, 0.0], [10.0, 0.0, 0.0]))
+        # 4 + semicircle (arc pi, chord 2) + 3. Spacing 6 falls on the arc,
+        # not on a segment end and not at a chord length of 2.
+        line = interp.add_entity(line_dxf([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]))
         pline = interp.add_entity(
             _pline(
                 [
-                    ([10.0, 0.0, 0.0], -1.0),
-                    ([12.0, 0.0, 0.0], 0.0),
-                    ([12.0, 5.0, 0.0], 0.0),
+                    ([4.0, 0.0, 0.0], -1.0),
+                    ([6.0, 0.0, 0.0], 0.0),
+                    ([6.0, 3.0, 0.0], 0.0),
                 ]
             )
         )
         segs = interp.call("aad-zh-collect", SelSet([line, pline]), fuzz)
         self.assertEqual(len(segs), 3)
-        bulges = sorted(abs(seg[2]) for seg in segs)
-        self.assertAlmostEqual(bulges[-1], 1.0, delta=1e-12)
+        route = interp.call("aad-zh-len", segs)
+        self.assertAlmostEqual(route, 4.0 + math.pi + 3.0, delta=1e-9)
 
-        forward = interp.call(
-            "aad-zh-plan", segs, fuzz, [0.0, 0.0, 0.0], 20
-        )
+        forward = interp.call("aad-zh-plan", segs, fuzz, [0.0, 0.0, 0.0], 6)
         self.assertEqual(forward[0], "ok")
-        self.assertEqual(
-            [mark[0] for mark in forward[1]],
-            ["0+000.0", "0+020.0", "0+040.0"],
-        )
-        self.assertAlmostEqual(forward[1][0][1][0], 5.0, delta=1e-9)
-        self.assertAlmostEqual(forward[1][0][1][1], 0.0, delta=1e-9)
-        self.assertAlmostEqual(forward[1][1][1][0], 11.0, delta=1e-9)
-        self.assertAlmostEqual(forward[1][1][1][1], 1.0, delta=1e-9)
-        self.assertAlmostEqual(forward[1][2][1][0], 12.0, delta=1e-9)
-        self.assertAlmostEqual(forward[1][2][1][1], 2.5, delta=1e-9)
+        marks = forward[1]
+        self.assertEqual([mark[0] for mark in marks], ["0+000.0", "0+006.0"])
+        self.assertAlmostEqual(marks[0][1][0], 0.0, delta=1e-9)
+        self.assertAlmostEqual(marks[0][1][1], 0.0, delta=1e-9)
+        # Distance 2 along the semicircle from (4,0), bulge -1.
+        arc = _semicircle_at(4.0, 2.0)
+        self.assertAlmostEqual(marks[1][1][0], arc[0], delta=1e-6)
+        self.assertAlmostEqual(marks[1][1][1], arc[1], delta=1e-6)
+        self.assertGreater(math.hypot(marks[1][1][0] - 6.0, marks[1][1][1]), 0.5)
+        # Far end (6,3) is 4+pi+3, not a multiple of 6.
+        self.assertNotIn("0+007.1", [mark[0] for mark in marks])
 
-        backward = interp.call(
-            "aad-zh-plan", segs, fuzz, [12.0, 5.0, 0.0], 20
-        )
+        backward = interp.call("aad-zh-plan", segs, fuzz, [6.0, 3.0, 0.0], 6)
         self.assertEqual(backward[0], "ok")
-        self.assertEqual(
-            [mark[0] for mark in backward[1]],
-            ["0+000.0", "0+020.0", "0+040.0"],
-        )
-        self.assertAlmostEqual(backward[1][0][1][0], 12.0, delta=1e-9)
-        self.assertAlmostEqual(backward[1][0][1][1], 2.5, delta=1e-9)
-        # Reversed semicircle stays on the same arc, not the other side.
-        self.assertAlmostEqual(backward[1][1][1][0], 11.0, delta=1e-9)
-        self.assertAlmostEqual(backward[1][1][1][1], 1.0, delta=1e-9)
-        self.assertAlmostEqual(backward[1][2][1][0], 5.0, delta=1e-9)
-        self.assertAlmostEqual(backward[1][2][1][1], 0.0, delta=1e-9)
+        rev = backward[1]
+        self.assertEqual([mark[0] for mark in rev], ["0+000.0", "0+006.0"])
+        self.assertAlmostEqual(rev[0][1][0], 6.0, delta=1e-9)
+        self.assertAlmostEqual(rev[0][1][1], 3.0, delta=1e-9)
+        # 3 along the return arc from (6,0): same curve, fraction (pi-3)/pi.
+        back = _semicircle_at(4.0, math.pi - 3.0)
+        self.assertAlmostEqual(rev[1][1][0], back[0], delta=1e-6)
+        self.assertAlmostEqual(rev[1][1][1], back[1], delta=1e-6)
 
-        tenths = interp.call(
-            "aad-zh-marks",
-            [
-                [[0.0, 0.0], [1.0, 0.0], 0.0],
-                [[1.0, 0.0], [2.0, 0.0], 0.0],
-                [[2.0, 0.0], [3.0, 0.0], 0.0],
-            ],
-            12.5,
-        )
+        # Later straight segment, spacing 25 on a 10+10+10 route: one label
+        # at 25, which is the middle of the third segment. Not three labels.
+        straight = [
+            [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 0.0],
+            [[10.0, 0.0, 0.0], [20.0, 0.0, 0.0], 0.0],
+            [[20.0, 0.0, 0.0], [30.0, 0.0, 0.0], 0.0],
+        ]
+        stepped = interp.call("aad-zh-marks", straight, 25)
+        self.assertEqual([mark[0] for mark in stepped], ["0+000.0", "0+025.0"])
+        self.assertAlmostEqual(stepped[1][1][0], 25.0, delta=1e-9)
+        self.assertAlmostEqual(stepped[1][1][1], 0.0, delta=1e-9)
+
+    def test_route_end_is_labeled_only_on_a_spacing_multiple(self):
+        interp = toolkit()
+        line = [[[0.0, 0.0, 0.0], [30.0, 0.0, 0.0], 0.0]]
+
+        exact = interp.call("aad-zh-marks", line, 10)
         self.assertEqual(
-            [mark[0] for mark in tenths],
-            ["0+000.0", "0+012.5", "0+025.0"],
+            [mark[0] for mark in exact],
+            ["0+000.0", "0+010.0", "0+020.0", "0+030.0"],
         )
-        rolled = interp.call(
-            "aad-zh-marks",
-            [
-                [[0.0, 0.0], [1.0, 0.0], 0.0],
-                [[0.0, 0.0], [1.0, 0.0], 0.0],
-                [[0.0, 0.0], [1.0, 0.0], 0.0],
-            ],
-            500,
-        )
-        self.assertEqual(
-            [mark[0] for mark in rolled],
-            ["0+000.0", "0+500.0", "1+000.0"],
-        )
+        self.assertAlmostEqual(exact[0][1][0], 0.0, delta=1e-9)
+        self.assertAlmostEqual(exact[-1][1][0], 30.0, delta=1e-9)
+
+        short = [[[0.0, 0.0, 0.0], [15.0, 0.0, 0.0], 0.0]]
+        both = interp.call("aad-zh-marks", short, 15)
+        self.assertEqual([mark[0] for mark in both], ["0+000.0", "0+015.0"])
+        self.assertAlmostEqual(both[1][1][0], 15.0, delta=1e-9)
+
+        start_only = interp.call("aad-zh-marks", line, 40)
+        self.assertEqual([mark[0] for mark in start_only], ["0+000.0"])
+        self.assertAlmostEqual(start_only[0][1][0], 0.0, delta=1e-9)
 
     def test_station_chain_rejects_a_branch_a_gap_a_loop_and_a_duplicate(self):
         interp = toolkit()

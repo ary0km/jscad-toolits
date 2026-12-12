@@ -8,39 +8,31 @@
 ;;
 ;; AADZH
 ;;   Objects   LINE, 2D PLINE (same filter as AAD: aad-get-ss).
-;;             A PLINE contributes one piece per segment, not one
-;;             label for the whole polyline.
 ;;   Chain     Same simple path as AADBG: one component, exactly two
 ;;             degree-1 ends, no branch, gap, cycle, or overlap.
-;;             Short pieces (arc length under aad-fuzz) are dropped.
-;;   Start     The station value is not asked. It is the 0 km stake,
-;;             written 0+000.0. The user picks which degree-1 end that
-;;             stake sits on (same kind of pick as AADBG). Direction
-;;             is what the pick decides.
-;;   Spacing   One positive number, drawing units, shown as meters.
-;;             No millimeter conversion. Each following segment's
-;;             station is the previous station plus this spacing.
-;;             Drawn length does not change the text. Segment 0 (the
-;;             piece that leaves the picked end) is 0+000.0, segment
-;;             1 is 0+spacing, and so on.
-;;   Place     One TEXT per segment, centered on that segment's
-;;             midpoint. Straight: chord midpoint. Nonzero bulge:
-;;             point at half the arc (aad-gs-at with fraction 0.5),
-;;             so the label stays on the curve. Text runs along the
-;;             tangent, folded upright the way AADGS folds it, with
-;;             no side offset.
+;;             Length is the continuous route. Straight pieces use XY
+;;             distance. A nonzero bulge uses the arc length, same
+;;             formula as AADBG / AADGS. Pieces shorter than aad-fuzz
+;;             are dropped.
+;;   Start     The station number is not asked. The picked end is the
+;;             0 km stake, written 0+000.0 (same kind of pick as
+;;             AADBG). Text height is asked with aad-bg-get-h.
+;;   Spacing   One positive distance along that route, drawing units
+;;             shown as meters. No millimeter conversion. Labels go at
+;;             distances 0, spacing, 2*spacing, ... while the distance
+;;             is within the route length (including an end that lands
+;;             exactly on a multiple). The text is that distance, not
+;;             a count of segments. The far end is not labeled when it
+;;             falls between multiples.
+;;   Place     On the centerline at that distance. Text is centered on
+;;             the point, runs along the local tangent, folded upright
+;;             the way AADGS folds it, with no side offset.
 ;;   Text      0+000.0 (kilometer, plus, meters). Meters are 3 digits
 ;;             and 1 decimal. 999.95 m rounds to 1+000.0. No K prefix.
 ;;   Layer     AAD-ZH (created if missing, ACI 3). Never CLAYER.
 ;;             A locked AAD-ZH aborts. A frozen or off AAD-ZH still
 ;;             receives the text; the command says so.
 ;;   Undo      One undo mark around the texts.
-;;
-;; The spacing is the station interval, not a distance walked along
-;; the pipe. Labels stay on segment midpoints either way; using the
-;; typed interval for the numbers is what "enter a spacing" asks for.
-;; Arc length still places a bulged label and still decides whether a
-;; short arc is kept.
 
 (vl-load-com)
 
@@ -224,20 +216,67 @@
   )
 )
 
-;; Station i * spacing at the midpoint. Returns
-;; ((text ucsPoint tangent) ...) in travel order.
-(defun aad-zh-marks (segs step / i out s p1 p2 bulg at z pt)
-  (setq i 0
-        out '())
+(defun aad-zh-len (segs / n s)
+  (setq n 0.0)
   (foreach s segs
-    (setq p1 (car s)
-          p2 (cadr s)
-          bulg (caddr s)
-          at (aad-gs-at p1 p2 bulg 0.5)
-          z (caddr (aad-3d p1))
-          pt (list (car (car at)) (cadr (car at)) z)
-          out (cons (list (aad-zh-fmt (* (float i) step)) pt (cadr at)) out)
-          i (1+ i))
+    (setq n (+ n (aad-bg-seglen (car s) (cadr s) (caddr s))))
+  )
+  n
+)
+
+;; Point and tangent at a distance along ordered segments.
+;; Returns (ucsPoint tangent), or nil when segs is empty.
+(defun aad-zh-at (segs dist / acc s len f at z pt tail)
+  (setq acc 0.0
+        tail (last segs)
+        pt nil)
+  (foreach s segs
+    (if (null pt)
+      (progn
+        (setq len (aad-bg-seglen (car s) (cadr s) (caddr s)))
+        (if (or (>= (+ acc len) (- dist 1.0e-8)) (eq s tail))
+          (progn
+            (setq f (if (< len 1.0e-12)
+                      0.0
+                      (/ (- dist acc) len)))
+            (if (< f 0.0) (setq f 0.0))
+            (if (> f 1.0) (setq f 1.0))
+            (setq at (aad-gs-at (car s) (cadr s) (caddr s) f)
+                  z (caddr (aad-3d (car s)))
+                  pt (list (list (car (car at)) (cadr (car at)) z)
+                           (cadr at)))
+          )
+          (setq acc (+ acc len))
+        )
+      )
+    )
+  )
+  pt
+)
+
+;; Labels at 0, step, 2*step, ... while the distance is within the
+;; route. The text is that distance. Returns ((text ucsPoint tangent) ...).
+(defun aad-zh-marks (segs step / total i dist at out guard tol)
+  (setq total (aad-zh-len segs)
+        i 0
+        dist 0.0
+        out '()
+        guard 0
+        tol 1.0e-8)
+  ;; A tiny spacing must not pull in the next stake past the end.
+  (if (and (numberp step) (> step 0.0) (> tol (* step 1.0e-4)))
+    (setq tol (* step 1.0e-4))
+  )
+  (if (and segs (numberp step) (> step 0.0))
+    (while (and (<= dist (+ total tol)) (< guard 100000))
+      (setq at (aad-zh-at segs dist))
+      (if at
+        (setq out (cons (list (aad-zh-fmt dist) (car at) (cadr at)) out))
+      )
+      (setq i (1+ i)
+            dist (* (float i) step)
+            guard (1+ guard))
+    )
   )
   (reverse out)
 )
@@ -281,7 +320,7 @@
   (tblsearch "LAYER" "AAD-ZH")
 )
 
-;; Center the baseline on the midpoint. No perpendicular gap.
+;; Center the baseline on the station point. No perpendicular gap.
 (defun aad-zh-put (marks h lay / nok nfail m str pt a sh ip wp wang made)
   (setq nok 0
         nfail 0)
