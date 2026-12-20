@@ -20,3 +20,7 @@
 - `aad/aad-bg.lsp`
 - `aad/aad-gs.lsp`
 - `aad/AAD.md`
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
